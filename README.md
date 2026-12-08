@@ -82,8 +82,8 @@ Ubuntu, macOS and Windows against Python 3.10 and 3.12.
 | 项 | 要求 | 说明 |
 | --- | --- | --- |
 | Python | **3.10+** | 只在 3.12 / 3.14 上实测过；没有 3.11+ 才有的语法 |
-| 依赖 | `httpx`（必需）、`playwright`（只在 bootstrap 用） | 见 `requirements.txt` |
-| 浏览器 | Chrome / Edge，或 `playwright install chromium` | **只有** `bootstrap` 需要，普通采集不需要 |
+| 依赖 | 只有 `httpx` | `playwright` 是**可选**的，只有 `bootstrap` 需要它（40MB+，不装也能跑完全部采集） |
+| 浏览器 | Chrome / Edge，或 `playwright install chromium` | **只有** `bootstrap` 需要 |
 | 系统 | Windows / macOS / Linux | 路径都由 `__file__` 推导，没有写死绝对路径 |
 | 数据 | 不需要预置 | 首次运行自动建 `var/`（SQLite + 抓包 + 摘要 + 告警） |
 
@@ -116,7 +116,8 @@ pip install -e ".[dev]"     # 需要可用的构建后端（setuptools），然�
 ## 常用命令
 
 ```bash
-# 1) 首次运行（可选）：用真实浏览器打开一次站点，保存 cookie 罐
+# 1) 首次运行（可选，只有被 WAF 挑战时才需要）：
+#    先装可选依赖 pip install playwright，再用真浏览器打开一次站点存 cookie 罐
 python -m skcollect bootstrap
 
 # 2) 采集（可随时 Ctrl+C，进度落在 var/collector.db）

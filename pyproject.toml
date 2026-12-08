@@ -10,9 +10,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["httpx>=0.27", "playwright>=1.40"]
+dependencies = ["httpx>=0.27"]
 
 [project.optional-dependencies]
+# Only `skcollect bootstrap` needs a browser.
+bootstrap = ["playwright>=1.40"]
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]

@@ -1,4 +1,4 @@
-﻿name: tests
+name: tests
 
 on:
   push:
@@ -24,10 +24,21 @@ jobs:
 
       # Exactly the documented path a stranger would take: the declared
       # requirements, no build step, nothing installed from my machine.
+      # Retried because a truncated PyPI download (IncompleteRead) is a flake,
+      # not a defect, and a red badge for a flake is worse than no badge.
       - name: Install (declared requirements, no editable build)
+        shell: bash
         run: |
           python -m pip install --upgrade pip --quiet
-          python -m pip install --quiet -r requirements.txt pytest
+          for attempt in 1 2 3; do
+            if python -m pip install --quiet --retries 10 --timeout 120 \
+                 -r requirements.txt pytest; then
+              break
+            fi
+            echo "::warning::pip install attempt $attempt failed, retrying"
+            sleep 5
+          done
+          python -m pip check
 
       - name: Unit tests
         run: python -m pytest -q
@@ -69,3 +80,17 @@ jobs:
         run: python -m pip install --quiet -e .
       - name: Console script works
         run: skcollect report
+
+  bootstrap-extra:
+    # `pip install .[bootstrap]` must resolve; browsers are not downloaded here.
+    name: optional bootstrap extra resolves
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install with the bootstrap extra
+        run: python -m pip install --quiet -e ".[bootstrap]"
+      - name: Playwright is importable
+        run: python -c "import playwright; print('playwright importable')"

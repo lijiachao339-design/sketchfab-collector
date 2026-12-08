@@ -71,7 +71,16 @@ async def bootstrap(
     is done the edge hands out ``aws-waf-token`` and plain HTTP clients are let
     through from the same egress IP for a while.
     """
-    from playwright.async_api import async_playwright
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError as exc:  # pragma: no cover - depends on the install
+        raise RuntimeError(
+            "bootstrap needs Playwright, which is an optional dependency:\n"
+            "  pip install playwright\n"
+            "  python -m playwright install chromium   # if you have no Chrome/Edge\n"
+            "Everything else (collect / resume / export / check / report) works "
+            "without it."
+        ) from exc
 
     out = Path(state_path)
     out.parent.mkdir(parents=True, exist_ok=True)

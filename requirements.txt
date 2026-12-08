@@ -1,7 +1,12 @@
-# Runtime dependencies only — enough to run the collector and its tests.
-# No build step, no setuptools: `python -m skcollect` works from the repo root.
-httpx>=0.27
-playwright>=1.40   # only needed for `skcollect bootstrap` (WAF challenge)
+# Runtime dependencies — enough for collect / resume / export / check / report.
+# Deliberately small: no browser tooling here.
 
-# For tests / dev tooling, also install:
-#   pytest>=8  ruff>=0.5
+httpx>=0.27
+
+# Only needed for `skcollect bootstrap`, which opens a real browser to get past a
+# bot challenge. Install it separately when you actually need it:
+#   pip install playwright
+# (and then `python -m playwright install chromium` if you have no Chrome/Edge)
+
+# Tests and tooling:
+#   pip install -r requirements.txt pytest ruff
