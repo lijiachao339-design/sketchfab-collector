@@ -29,18 +29,49 @@
 
 ---
 
+## 环境要求
+
+| 项 | 要求 | 说明 |
+| --- | --- | --- |
+| Python | **3.10+** | 只在 3.12 / 3.14 上实测过；没有 3.11+ 才有的语法 |
+| 依赖 | `httpx`（必需）、`playwright`（只在 bootstrap 用） | 见 `requirements.txt` |
+| 浏览器 | Chrome / Edge，或 `playwright install chromium` | **只有** `bootstrap` 需要，普通采集不需要 |
+| 系统 | Windows / macOS / Linux | 路径都由 `__file__` 推导，没有写死绝对路径 |
+| 数据 | 不需要预置 | 首次运行自动建 `var/`（SQLite + 抓包 + 摘要 + 告警） |
+
 ## 快速开始
 
-```bash
-# Windows: 依赖装在本仓 .venv 里
-uv venv .venv && uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
-# 或
-python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]"
+**只跑采集（不构建安装包，最省事）**：
 
-# 1) 首次运行：用真实浏览器打开一次站点，保存 cookie 罐
+```bash
+git clone https://github.com/lijiachao339-design/sketchfab-collector.git
+cd sketchfab-collector
+python -m venv .venv
+
+# Windows
+.venv/Scripts/python -m pip install -r requirements.txt
+# macOS / Linux
+.venv/bin/python -m pip install -r requirements.txt
+
+# 之后所有命令都从仓库根目录执行，包目录就在根下，不需要 `pip install -e`
+.venv/Scripts/python -m skcollect --rate 2 collect --queries "chair,lamp,car" --max-pages 20
+```
+（macOS / Linux 把 `Scripts/python` 换成 `bin/python`。装了 [uv](https://docs.astral.sh/uv/) 的话：
+`uv venv && uv pip install -r requirements.txt`，快很多。）
+
+**希望有 `skcollect` 这个命令行**（需要一次构建）：
+
+```bash
+pip install -e ".[dev]"     # 需要可用的构建后端（setuptools），然后可以直接用 skcollect 命令
+```
+
+## 常用命令
+
+```bash
+# 1) 首次运行（可选）：用真实浏览器打开一次站点，保存 cookie 罐
 python -m skcollect bootstrap
 
-# 2) 采集（可随时 Ctrl+C）
+# 2) 采集（可随时 Ctrl+C，进度落在 var/collector.db）
 python -m skcollect --rate 2 collect --queries "chair,lamp,car" --max-pages 20 --thumbs 200
 
 # 3) 中断之后接着跑（不重采已完成的部分）
@@ -56,11 +87,35 @@ python tools/risk_demo.py --mode 403
 python -m pytest
 ```
 
-服务端无浏览器时（CI / 容器）：
+服务端无浏览器、或者某些站点被限制时，走本地代理：
 
 ```bash
 python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --max-pages 5
 ```
+
+## 别人拿到这个仓库后要注意什么
+
+已经实测过：从一个空目录 `git clone` → 建新 venv → 装依赖 → 59 个测试全绿 →
+真实采集 24 条 → 风控自证 `exit 2`。**不依赖我本机的任何东西。**
+
+拿到手时**不存在**的东西（都正确地在 `.gitignore` 里）：
+
+| 不随仓库走 | 为什么 | 影响 |
+| --- | --- | --- |
+| `var/collector.db` | 是运行产物 | 从头采即可；不带着我的 13,176 条数据 |
+| `var/thumbs/`、`var/net/`、`var/runs/` | 产物 | 同上，重新生成 |
+| `var/storage_state.json` | 登录态 cookie，属于凭据 | 需要时跑一次 `bootstrap` 自己生成 |
+| `.venv/` | 平台相关，Windows 的 venv 在 macOS 上不能用 | 各自建自己的 |
+
+**环境差异会改变行为（但不是 bug）：**
+
+- **出口 IP**：机房 / 代理出口更容易触发 AWS WAF 挑战。我的环境里遇到过 `202 + 空 body`，
+  换到干净的家宽 IP 可能直接 200。遇到就 `bootstrap` 一次，这是设计好的路径。
+- **代理**：默认 `trust_env=False`，**不继承**环境里的 `HTTP_PROXY`。
+  要代理必须显式 `--proxy` 或 `SKCOLLECT_PROXY`。理由见 TROUBLESHOOTING #10。
+- **数据目录位置**：默认在仓库内的 `var/`；想放别处就设 `SKCOLLECT_ROOT`，或直接改 `Settings`。
+- **接口变化**：Sketchfab 公开 API 的响应字段若调整，`store.upsert_item()` 里取不到的字段
+  会落 `NULL` 而不会报错；这是有意的（采不到的字段不该让整页失败）。
 
 ---
 

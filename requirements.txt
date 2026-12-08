@@ -1,0 +1,7 @@
+# Runtime dependencies only — enough to run the collector and its tests.
+# No build step, no setuptools: `python -m skcollect` works from the repo root.
+httpx>=0.27
+playwright>=1.40   # only needed for `skcollect bootstrap` (WAF challenge)
+
+# For tests / dev tooling, also install:
+#   pytest>=8  ruff>=0.5

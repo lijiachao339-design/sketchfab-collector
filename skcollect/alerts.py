@@ -8,7 +8,7 @@ and its failure is logged and swallowed.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,7 @@ class AlertManager:
 
     def emit(self, kind: str, message: str, evidence: str = "") -> dict[str, Any]:
         record = {
-            "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "kind": kind,
             "message": message,
             "evidence": evidence[:500],
