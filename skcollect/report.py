@@ -43,3 +43,25 @@ def render(store: Store, client: ApiClient | None = None) -> str:
         ]
 
     return "\n".join(lines) + "\n"
+
+
+def render_summary(payload: dict) -> str:
+    """One run, in the order you would actually ask the questions."""
+    lines = [
+        f"## Last run #{payload.get('run_id')} ({payload.get('mode')})",
+        "",
+        f"- status: **{payload.get('stop_reason') or 'ok'}**  exit={payload.get('exit_code')}  "
+        f"duration **{payload.get('duration_seconds')}s**",
+        f"- targets: {payload.get('targets_started')} started / "
+        f"{payload.get('targets_completed')} completed / "
+        f"{payload.get('targets_skipped_done')} already finished",
+        f"- resumed from saved cursor: **{payload.get('resumed_targets_skipped')}** target(s)",
+        f"- this run: pages **{payload.get('pages_this_run')}**, "
+        f"items **{payload.get('items_this_run')}**, new **{payload.get('new_items')}**, "
+        f"duplicates **{payload.get('duplicates')}**",
+        f"- calls {payload.get('calls')}  p50 {payload.get('latency_p50_ms')} ms  "
+        f"p95 {payload.get('latency_p95_ms')} ms",
+        f"- risk events **{payload.get('risk_events')}** / error events "
+        f"**{payload.get('error_events')}**",
+    ]
+    return "\n".join(lines) + "\n"

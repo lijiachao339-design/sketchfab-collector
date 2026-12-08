@@ -173,3 +173,34 @@ def test_first_page_with_no_matches_is_a_legitimate_answer(tmp_path):
     assert store.counts()["events_error"] == 0
     store.close()
 
+
+# -- risk stop -------------------------------------------------------------
+def test_risk_signal_aborts_the_target_and_stops_the_run(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, headers={"content-type": "text/html"}, content=b"Access Denied")
+
+    settings, store, client, run_id = build(tmp_path, httpx.MockTransport(handler))
+    pipe = Pipeline(settings, store, client, run_id=run_id)
+    res = asyncio.run(pipe.run_target("chair", max_pages=5))
+
+    assert res.aborted == "risk_control:HTTP_403"
+    assert res.pages_this_run == 0
+    assert pipe.stopped == "risk_control:HTTP_403"
+    kinds = {r["kind"] for r in store.failure_reasons()}
+    assert "abort_risk" in kinds
+    store.close()
+
+
+def test_resume_flags_and_per_run_page_counters(tmp_path):
+    transport, _ = fake_api(pages=3, per_page=2)
+    settings, store, client, run_id = build(tmp_path, transport)
+    pipe = Pipeline(settings, store, client, run_id=run_id)
+
+    first = asyncio.run(pipe.run_target("chair", max_pages=1))
+    assert first.pages_this_run == 1 and first.resumed is False
+
+    second = asyncio.run(pipe.run_target("chair", max_pages=10))
+    assert second.resumed is True
+    assert second.pages_this_run == 2  # only the pages fetched this run
+    assert second.pages == 3  # cumulative still reported
+    store.close()

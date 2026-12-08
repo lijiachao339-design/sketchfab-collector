@@ -176,3 +176,63 @@ pipeline 判断 `first_page and not next` 才是合法零结果，其余空页�
 把这条边界钉住了 —— `test_empty_pages_abort_instead_of_reporting_success`
 和 `test_first_page_with_no_matches_is_a_legitimate_answer`。
 
+---
+
+## 10. 环境代理被 httpx 静默继承，一个 403 变成了 502
+
+**Symptom.** 用本地桩演示风控停机（桩在 `127.0.0.1:8099` 返回 403），
+采集器却拿到 **5 次 502**，最后以 `RuntimeError: giving up ... : 502` 崩掉。
+桩的日志里一条请求都没有。
+
+**Diagnosis.** 三步排除：
+
+1. 端口在听 —— `TcpClient.Connect('127.0.0.1', 8099)` 成功；
+2. 直接请求 —— 拿到 502，但 `connection: close`、**没有 `Server` 头**，
+   而我的 `BaseHTTPRequestHandler` 一定会发 `Server: BaseHTTP/...`。
+   所以这 502 不是桩回的，是**中间的代理**回的；
+3. 打印 httpx 看到的代理：
+
+   ```
+   env proxies: {'http://': 'http://127.0.0.1:7897', 'https://': 'http://127.0.0.1:7897'}
+   ```
+
+   机器上装着 Clash，`http://` 全部走 127.0.0.1:7897 —— **连 127.0.0.1:8099 的请求
+   都被发给了代理**，代理当然连不上，于是回 502。
+
+**Fix.** 建客户端时显式 `trust_env=False`：
+
+```python
+httpx.AsyncClient(proxy=self.settings.proxy, trust_env=False)
+```
+
+**Why it is worth keeping in mind.** 这不只是演示环境的问题。任何一台装过系统代理
+的机器上，"我明明设了 `--proxy` 为什么还走别的出口"、"为什么本地服务访问不到"
+都源于同一个默认行为：**库替你做了选择，而且是静默的**。代理策略应该显式声明，
+要么用你配的，要么直连。
+
+---
+
+## 11. 崩溃时摘要里写着 `exit_code: 0`
+
+**Symptom.** 上面那个 502 崩溃的 run，进程实际以 1 退出，但
+`var/runs/run-0010.json` 里 `exit_code` 是 **0**，报告也没有任何失败原因。
+
+**Diagnosis.** `_collect()` 的 `finally` 块用 `status` 算退出码，而只有
+`KeyboardInterrupt` 分支会改 `status`；其他异常直接穿出 `try`，`finally`
+仍然按 `status="ok"` 写摘要。于是"进程崩了"和"运行成功"同时被记录。
+
+**Fix.** 加一个兜底的 `except Exception`：`status="error"`、写
+`unexpected_error` 事件、发一条 `run_error` 告警、`traceback.print_exc()`
+保留堆栈，摘要里的 `exit_code` 记为 3。现在的约定是：
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 正常跑完 |
+| 2 | 报警或被风控停机（有 `stop_reason`） |
+| 3 | 未预期的异常 |
+| 130 | Ctrl+C 中断（进度已保存，可 resume） |
+
+**教训。** 监控系统只信退出码和摘要。如果崩溃路径写的是"成功"，
+那这个摘要在最需要它的那次运行里恰好是错的。
+
+

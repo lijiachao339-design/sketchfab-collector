@@ -1,23 +1,30 @@
 # skcollect
 
-一个**可中断、可续跑、幂等**的 3D 模型元数据采集器。数据源是 Sketchfab 的公开搜索接口，
-采集目标是模型元数据（名称、面数、许可证、作者、发布时间、缩略图地址），落库到 SQLite。
+一个**可中断、可续跑、幂等、会自己停**的 3D 模型元数据采集器。数据源是 Sketchfab 的
+公开搜索接口，采集目标是模型元数据（名称、面数、许可证、作者、发布时间、缩略图地址），
+落库到 SQLite。
 
-写它是因为采集真正的难点不在"把请求发出去"，而在这三件事：
+写它是因为采集真正的难点不在"把请求发出去"，而在这五件事：
 
 1. **结果不可信** —— 接口 2xx、body 为空，管道跑完显示"成功，0 条"。
 2. **中断昂贵** —— 跑到第 400 页被 kill，重启又从第 1 页开始。
 3. **重复写入** —— 同一个对象在不同查询、不同排序里拿到不同 URL，重复入库。
+4. **该停不停** —— 对面已经 403 了，脚本还在换 UA 重试，把封禁做实。
+5. **事后说不清** —— 一晚上跑了什么、为什么少了 300 条，没有任何记录可查。
 
-这个项目对每一条都有对应的机制和对应的测试，而不是靠"跑的时候小心点"。
+每一条在这个项目里都有对应的机制、对应的测试，以及在真实运行里的验证。
+**其中第 4 条是设计出来的立场，不是兜底逻辑**：识别到风控信号就停止并告警，
+不破解验证码、不伪造指纹、不用账号池对抗。
 
 ---
 
 ## 数据与合规
 
 - 只采 **公开** 的元数据接口，不涉及登录态数据、不下载模型文件（archives），只下载公开缩略图。
-- 默认 **1 req/s**（`--rate` 可调），并发度上限 1，这是主动给对端留余量。
-- 不绕过验证码、不做账号池。遇到 bot challenge 的处理方式是**用真实浏览器正常打开站点一次**，
+- 默认 **1 req/s**（`--rate` 可调），给对端留余量。
+- **遇到风控信号（403 / 持续 429 / 封禁页文本）立即停止整个运行并告警**，
+  不换 UA、不换指纹、不破解验证码。这是硬性策略，写在 `risk.py` 里并有测试钉住。
+- 遇到 bot challenge（AWS WAF）的处理方式是**用真实浏览器正常打开站点一次**，
   而不是伪造指纹去对抗。
 
 ---
@@ -39,10 +46,13 @@ python -m skcollect --rate 2 collect --queries "chair,lamp,car" --max-pages 20 -
 # 3) 中断之后接着跑（不重采已完成的部分）
 python -m skcollect resume
 
-# 4) 对账报告
+# 4) 对账报告（含最近一次运行的摘要）
 python -m skcollect report
 
-# 5) 测试
+# 5) 一条命令验证"该停会停"（本地桩，不碰真实站点）
+python tools/risk_demo.py --mode 403
+
+# 6) 测试
 python -m pytest
 ```
 
@@ -61,7 +71,8 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
   search?q=...  ──► │ ApiClient                    │
   cursor 分页       │  令牌桶 1 req/s              │
                     │  指数退避 + 抖动             │
-                    │  2xx 也要验 body ◄──── 关键  │
+                    │  2xx 也要验 body ◄──── 关键  │──► var/net/run-NNNN.jsonl
+                    │  403/429/封禁页 = 停 ◄─ 关键 │    （抓包，脱敏，无 Cookie）
                     └──────────┬───────────────────┘
                                │ 202 / x-amzn-waf-action: challenge
                                ▼
@@ -78,46 +89,75 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
                                ▼
         SQLite: runs / targets / items / attachments / events
                                │
-                               ▼
-                    report.py  ←─ 对账：总数/新增/重复/失败原因/p50,p95
+              ┌────────────────┼────────────────┐
+              ▼                ▼                ▼
+    report.py 对账      var/runs/NNNN.json   var/alerts.jsonl
+    总数/新增/重复      （运行摘要）          （本地告警 + 可选 webhook）
 ```
 
-## 四个设计要点
+## 六个设计要点
 
 ### 1. 2xx 不算成功，body 才算
 
-`http.ApiClient.get_json()` 在解析前先判定三种"假成功"：
+`http.ApiClient.get_json()` 在解析前先判定三类"假成功"：
 
 | 现象 | 判定 | 处理 |
 | --- | --- | --- |
 | `202` + `x-amzn-waf-action: challenge` | 挑战 | `ChallengeError` → 浏览器过挑战 → 重试 |
 | `200` 但 body 不是 JSON | 静默失败 | `SilentFailure` → 计入错误，绝不当作"0 条" |
-| `200` 但 `results == []` | 静默失败 | `SilentFailure`，连续 3 次 → 整个 run 标 `alarm` |
+| `200` 但 `results == []` | 分情况 | 首页无匹配 = 合法空结果；翻页途中空页 = 接口撒谎，连续 3 次中止 |
 
-第三条最重要：**空结果和失败必须区分开**。连续空页意味着接口在撒谎，此时继续跑只会
-把"0 条"写进报告，让人第二天以为一切正常。
+第三条最容易写错：**"空"和"失败"是两件事**。混在一起的结果，要么把正常的零结果当事故，
+要么把静默失败当正常——后者更贵，因为你第二天才会发现。
 
-### 2. 断点续跑：cursor 写在哪一层
+### 2. 该停就停：风控信号的三种入口
+
+`risk.py` 只看三件事：状态码、封禁语义词、验证码容器。命中就抛 `RiskControlDetected`，
+由 pipeline 终止**整个运行**（不是只跳过当前目标），写告警、记摘要、退出码 2。
+
+| 信号 | 反应 | 为什么 |
+| --- | --- | --- |
+| 403 / 407 | 立刻停，不重试 | 已经明说不行了，重试只是加重 |
+| 429 | 尊重 `Retry-After` 重试 | 这是礼貌的限流，不是封禁 |
+| 429 连续 3 次 | 升级为风控，停机 | 一直在 429 = 对面不想让你继续 |
+| 200 但页面写着 Access Denied / 人机验证 | 立刻停 | 状态码说"成功"，只有正文说"不行" |
+
+**这一条是有测试钉住的**，`test_403_stops_immediately_without_retrying` 断言：
+403 时 `len(client.stats) == 1`，且一次退避都不发生。
+
+### 3. 断点续跑：cursor 写在哪一层
 
 每页处理完、items 落库之后，才把 `next_cursor / pages_done / items_seen` 写回 `targets` 表。
 顺序颠倒就会丢一页。`resume` 从 `targets.next_cursor` 接着拉，而不是从头再来。
 
-单测 `test_kill_then_resume_has_no_gap_and_no_duplicates` 就是这条的规格说明：
-第 1 页后停 → 再跑 → 只拉第 2、3 页，总数 6 条，不重不漏。
+### 4. 幂等：用业务 id，不用 URL
 
-### 3. 幂等：用业务 id，不用 URL
+`items.uid` 是主键，`ON CONFLICT(uid) DO UPDATE`。`upsert_item()` 返回 `(uid, was_new)`，
+让管道能区分"新增"和"又见到一次"，报告里两个数分开给。
 
-`items.uid` 是主键，`ON CONFLICT(uid) DO UPDATE`。`upsert_item()` 返回
-`(uid, was_new)`，让管道能区分"新增"和"又见到一次"，报告里两个数分开给。
+实测中 `chair` 和 `lamp` 两个查询确实返回了同一个模型 —— 如果拿 URL 做主键，
+这里就是一条永远查不出来的重复数据。
 
-实测中 `chair` 和 `lamp` 两个查询确实返回了同一个模型 —— 如果是 URL 做主键，
-这里就是一条重复数据，永远查不出来。
+### 5. 可观测：抓包 + 摘要 + 告警，三件事分开存
 
-### 4. 限速与退避
+- **抓包**（`var/net/run-NNNN.jsonl`）：每个请求的状态码、`bytes_in`、TTFB、总耗时、
+  重定向次数、尝试序号。**不写请求头**，所以 Cookie / Authorization 从设计上就进不了日志；
+  URL 里的 `token` / `sign` / `sessionid` 一类参数会被替换成 `***`。
+- **摘要**（`var/runs/run-NNNN.json`）：这次跑了几个目标、其中几个是从断点续的、
+  本 run 翻了几页、新增/重复各多少、风控与错误各多少次、`stop_reason`、退出码。全是数字和短字符串，
+  可以直接 diff 两次运行。
+- **告警**（`var/alerts.jsonl` + 可选 webhook）：先落本地文件，webhook 尽力而为且失败不影响主流程。
+
+> 抓包里的 TTFB 单独记，是因为它和总耗时回答的不是同一个问题：TTFB 高说明在网络/对端排队，
+> 总耗时高而 TTFB 低说明卡在下载。实测里见过 `ttfb=1738ms / total=1740ms`，
+> 那就是纯等首字节。
+
+### 6. 限速与退避
 
 - 令牌桶：`rate` 请求/秒，`burst` 上限，可注入时钟以便测试断言等待序列。
 - 退避：1→2→4→8s，封顶 30s，**全抖动**（`uniform(raw/2, raw)`），避免重试风暴同步化。
-- 429 与 5xx 同样走退避；挑战**不走**退避（重试没有意义，只会加重负担）。
+- **代理策略是显式的**：`trust_env=False`，不继承环境里的 `HTTP_PROXY`。
+  这条是踩出来的——见 TROUBLESHOOTING #10。
 
 ## 实测结果
 
@@ -137,10 +177,20 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
 
 1. 跑到第 4 页时结束进程 → `runs` 表留下一条 `running`，`targets` 里
    `pages_done=4`、`next_cursor=...&cursor=96` 已经落库。
-2. `python -m skcollect resume` → 从第 5 页继续，日志显示
-   `pages=23 new=68`，前 96 条一条没重抓。
-3. 下一个 `resume` 会把这条孤儿 run 标成 `aborted`，报告的"未完成 run"一节
-   因此不会永远挂着一个幽灵。
+2. `python -m skcollect resume` → 从第 5 页继续，前 96 条一条没重抓。
+3. 下一个 `resume` 会把孤儿 run 标成 `aborted`，报告里不会永远挂着一个幽灵。
+
+风控停机验证（`python tools/risk_demo.py --mode 403`，本地桩，不碰真实站点）：
+
+```
+capture: 1 call(s), statuses=[403]          ← 只发了 1 次，没有重试
+alert:   risk_control  ... evidence=HTTP_403: HTTP 403
+alert:   run_stopped   ... evidence=risk_control:HTTP_403
+summary: stop_reason=risk_control:HTTP_403, risk_events=1, targets_started=1, exit_code=2
+exit code = 2
+```
+
+同一条命令的对照组 `--mode ok`：4 次调用全部 200，`stop_reason=null`，退出码 0。
 
 空结果的处理也在真实数据里验证过：`q=qqqzzzxxyy` 这种确实没有匹配的词，
 第一次请求就返回 `results: []` + `next: null`，判定为**合法的零结果**
@@ -150,22 +200,31 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
 
 ```
 skcollect/
-  config.py      环境变量与默认值（速率、超时、代理、页大小）
+  config.py      环境变量与默认值（速率、超时、代理、API 根、数据根）
   store.py       SQLite 状态机 + 幂等 upsert
   ratelimit.py   令牌桶与退避（可注入时钟/随机源）
+  risk.py        风控信号识别：停机而非对抗
   waf.py         挑战判定 + 浏览器 bootstrap
-  http.py        ApiClient：3 种假成功的识别与处理
+  capture.py     抓包记录 + 脱敏（不记请求头）
+  alerts.py      本地告警 + 尽力而为的 webhook
+  summary.py     单次运行的摘要（可 diff）
+  http.py        ApiClient：三类假成功 + 风控入口
   pipeline.py    cursor 分页、进度落库、缩略图
-  report.py      对账报告
+  report.py      对账报告 + 最近一次运行摘要
   cli.py         bootstrap / collect / resume / report / status
-tests/           23 个用例：幂等、断点、退避序列、假成功
-TROUBLESHOOTING.md  8 个真实踩坑，按发生的顺序
+tests/           59 个用例：幂等、断点、退避、假成功、风控、脱敏、摘要
+tools/
+  stub_server.py 本地桩（ok / 403 / 429 / 封禁页），离线演示用
+  risk_demo.py   一条命令跑通"该停会停"，自带对照组
+TROUBLESHOOTING.md  11 个真实踩坑，按发生的顺序
 ```
 
 ## 已知限制
 
 - **单写者**：SQLite 单连接，适合单进程。多进程要换 PostgreSQL + advisory lock。
-- **每行一次 commit**：正确但慢，fsync 是瓶颈；改为每页一个事务是 TODO（见 TROUBLESHOOTING #8）。
+- **每行一次 commit**：正确但慢，fsync 是瓶颈；改为每页一个事务是 TODO（TROUBLESHOOTING #8）。
 - **只翻了搜索页**：详情接口（`/v3/models/{uid}`）有更完整的字段，未接入。
 - **没有代理池**：`--proxy` 只支持单出口，轮换策略未实现。
-- **挑战的根因未完全隔离**：cookie 还是 IP 放行，见 TROUBLESHOOTING #1 的说明。
+- **挑战的根因未完全隔离**：cookie 还是 IP 放行，见 TROUBLESHOOTING #1。
+- **`--api-base` 只影响首次请求**：已保存的 cursor 是绝对 URL，指向原接口。
+  这是有意的（断点不该因为换配置而失效），但演示时要换新查询词。
