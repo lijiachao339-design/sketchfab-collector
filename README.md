@@ -54,7 +54,7 @@ The interesting parts are the failure modes, not the happy path:
   and a local alert file.
 
 `python tools/risk_demo.py --mode 403 --expect stop` demonstrates the whole stop
-path offline, against a local stub, in one command. 59 tests; CI runs them on
+path offline, against a local stub, in one command. 65 tests; CI runs them on
 Ubuntu, macOS and Windows against Python 3.10 and 3.12.
 
 </details>
@@ -127,12 +127,40 @@ python -m skcollect resume
 # 4) 对账报告（含最近一次运行的摘要）
 python -m skcollect report
 
-# 5) 一条命令验证"该停会停"（本地桩，不碰真实站点）
+# 5) 导出成 CSV（Excel / pandas 直接打开，带 BOM 所以中文不乱码）
+python -m skcollect export --out deliver/models.csv
+
+# 6) 数据质检：字段覆盖率、许可证分布、面数分布、可疑空缺
+python -m skcollect check --out deliver/check.md
+
+# 7) 一条命令验证"该停会停"（本地桩，不碰真实站点）
 python tools/risk_demo.py --mode 403
 
-# 6) 测试
+# 8) 测试
 python -m pytest
 ```
+
+**一次真实交付的样子**（498 条样本，`check` 的输出节选）：
+
+```
+- items: 498
+- distinct authors: 469
+
+| field           | present | missing | coverage |
+| `license_label` | 235     | 263     | 47.2%    |
+| `name`          | 498     | 0       | 100.0%   |
+
+## Mesh size (face_count > 0)
+- min 48 / avg 112277 / max 3872722
+
+## Licences (top 5)
+- <missing>: 263
+- CC Attribution: 171
+- Standard: 45
+```
+
+那个 `47.2%` 就是质检的价值：**近一半模型没有许可证信息**，这份数据能不能作为训练数据、
+要不要在报告里标注，是采集之后必须回答的问题，而不是跑完就完事。
 
 服务端无浏览器、或者某些站点被限制时，走本地代理：
 
@@ -148,7 +176,7 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
 | --- | --- |
 | 矩阵 | `ubuntu-latest` / `macos-latest` / `windows-latest` × Python `3.10` / `3.12` |
 | 安装 | 只装 `requirements.txt`，**不构建安装包**（模拟陌生人） |
-| 单测 | 59 个用例 |
+| 单测 | 65 个用例 |
 | 空库 | `python -m skcollect report` 必须不报错 |
 | 风控 | `risk_demo.py --mode 403 --expect stop` 必须退出码 2 |
 | 对照 | `risk_demo.py --mode ok --expect ok` 必须退出码 0 |
@@ -159,7 +187,7 @@ python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --ma
 
 ## 别人拿到这个仓库后要注意什么
 
-已经实测过：从一个空目录 `git clone` → 建新 venv → 装依赖 → 59 个测试全绿 →
+已经实测过：从一个空目录 `git clone` → 建新 venv → 装依赖 → 65 个测试全绿 →
 真实采集 24 条 → 风控自证 `exit 2`。**不依赖我本机的任何东西。**
 CI 还会在 Ubuntu / macOS / Windows 三个系统上各跑一遍（见上一节）。
 
@@ -334,8 +362,9 @@ skcollect/
   http.py        ApiClient：三类假成功 + 风控入口
   pipeline.py    cursor 分页、进度落库、缩略图
   report.py      对账报告 + 最近一次运行摘要
-  cli.py         bootstrap / collect / resume / report / status
-tests/           59 个用例：幂等、断点、退避、假成功、风控、脱敏、摘要
+  export.py      CSV/JSONL 导出 + 数据质检（覆盖率、许可证、面数）
+  cli.py         bootstrap / collect / resume / report / status / export / check
+tests/           65 个用例：幂等、断点、退避、假成功、风控、脱敏、摘要
 tools/
   stub_server.py 本地桩（ok / 403 / 429 / 封禁页），离线演示用
   risk_demo.py   一条命令跑通"该停会停"，自带对照组
@@ -353,4 +382,4 @@ TROUBLESHOOTING.md  11 个真实踩坑，按发生的顺序
   这是有意的（断点不该因为换配置而失效），但演示时要换新查询词。
 - **CI 不覆盖 `bootstrap`**：那条路要真浏览器 + 真的 WAF 挑战，放进 CI 只会
   让徽章因为网络抖动变红，所以它只在我本机验证过。CI 覆盖的是**不需要浏览器**的
-  全部逻辑（采集、断点、风控、脱敏、摘要、59 个单测）。
+  全部逻辑（采集、断点、风控、脱敏、摘要、65 个单测）。

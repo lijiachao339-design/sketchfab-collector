@@ -13,8 +13,10 @@ import asyncio
 import sys
 import time
 import traceback
+from pathlib import Path
 
 from . import console
+from . import export as export_mod
 from . import report as report_mod
 from . import summary as summary_mod
 from .alerts import AlertManager
@@ -189,6 +191,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("report", help="print the reconciliation report")
     sub.add_parser("status", help="one-line health check")
 
+    p_export = sub.add_parser("export", help="write the collected items to CSV or JSONL")
+    p_export.add_argument(
+        "--out", default=None, help="output path (default: var/exports/items-<ts>.csv)"
+    )
+    p_export.add_argument("--format", choices=["csv", "jsonl"], default="csv")
+    p_export.add_argument("--limit", type=int, default=0, help="export at most N rows")
+
+    p_check = sub.add_parser("check", help="data quality report (coverage, licences, mesh size)")
+    p_check.add_argument("--out", default=None, help="also write the report to this .md path")
+
     args = parser.parse_args(argv)
     settings = _settings(args)
 
@@ -223,6 +235,42 @@ def main(argv: list[str] | None = None) -> int:
             f"thumbs_pending={c['attachments_pending']} errors={c['events_error']}"
         )
         store.close()
+        return EXIT_OK
+
+    if args.cmd == "export":
+        store = Store(settings.db)
+        rows = export_mod.fetch_items(store, limit=args.limit)
+        store.close()
+        if not rows:
+            print("nothing to export - run `collect` first")
+            return EXIT_ALARM
+        out = (
+            Path(args.out)
+            if args.out
+            else (
+                settings.db.parent
+                / "exports"
+                / f"items-{time.strftime('%Y%m%d-%H%M%S')}.{args.format}"
+            )
+        )
+        written = (
+            export_mod.write_jsonl(rows, out)
+            if args.format == "jsonl"
+            else export_mod.write_csv(rows, out)
+        )
+        print(f"exported {written} row(s) -> {out}")
+        return EXIT_OK
+
+    if args.cmd == "check":
+        store = Store(settings.db)
+        text = export_mod.render_check(store)
+        store.close()
+        print(text)
+        if args.out:
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(text, encoding="utf-8")
+            print(f"\n报告已写入 {out}")
         return EXIT_OK
 
     return 1
