@@ -150,7 +150,7 @@ than a bare Chromium download. On a normal user account neither issue exists.
 
 **Not fixed, deliberately.** Correctness first: a kill between two rows must not
 lose the page. The fix (one transaction per page) is a two-line change and is
-listed under "Next" in the README rather than shipped untested.
+listed under 已知限制 in the README rather than shipped untested.
 
 ---
 

@@ -33,8 +33,9 @@
 <summary><b>English summary</b> (click)</summary>
 
 A resumable, idempotent, **self-stopping** metadata collector for Sketchfab's public
-3D-model API — 480 calls in one real run, 13,176 unique models, 401 duplicates
-caught by the upsert, 0 errors, p50 749 ms.
+3D-model API. One batch run: 480 calls, 11,119 new rows, 401 duplicates caught by
+the upsert, 0 errors, p50 749 ms. After a few more runs the database held 13,176
+unique models.
 
 The interesting parts are the failure modes, not the happy path:
 

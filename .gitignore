@@ -8,6 +8,10 @@ var/
 .diag/
 pytest-cache-files-*/
 .ruff_cache/
+
+# 任务产物：导出的数据和你自己的采集清单，别提交
+deliver/
+plan.txt
 .pytest_cache/
 *.db
 *.db-wal
