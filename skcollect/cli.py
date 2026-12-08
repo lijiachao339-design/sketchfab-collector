@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 
+from . import console
 from . import report as report_mod
 from . import summary as summary_mod
 from .alerts import AlertManager
@@ -91,7 +92,7 @@ async def _collect(
                     alerts.emit(
                         "run_stopped", f"运行在 {res.target_id} 被风控信号停止", res.aborted
                     )
-                    print(f"[stop] {res.aborted} - 整个运行停止，后续目标不再请求")
+                    print(f"[stop] {res.aborted} - risk signal: stopping the whole run")
                     break
 
         if thumbs and not pipe.stopped:
@@ -109,7 +110,9 @@ async def _collect(
         # otherwise the run looks like it exited 0.
         status = "error"
         store.event(run_id, "error", "unexpected_error", f"{type(exc).__name__}: {exc}")
-        alerts.emit("run_error", "运行异常退出", f"{type(exc).__name__}: {exc}")
+        alerts.emit(
+            "run_error", "run exited with an unexpected error", f"{type(exc).__name__}: {exc}"
+        )
         traceback.print_exc()
     finally:
         exit_code = _status_to_exit(status)
@@ -128,7 +131,7 @@ async def _collect(
             path = summary_mod.write(settings, payload)
         except OSError as exc:  # a broken disk must not hide the report
             path = None
-            print(f"[warn] 摘要写入失败: {exc}")
+            print(f"[warn] could not write the run summary: {exc}")
         sent = await alerts.flush()
         print()
         print(report_mod.render(store, client))
@@ -157,6 +160,7 @@ async def _resume(settings: Settings, max_pages: int, thumbs: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    console.setup()  # cp936 / cp1252 terminals must not crash on our own output
     parser = argparse.ArgumentParser(prog="skcollect", description=__doc__)
     parser.add_argument("--rate", type=float, help="requests per second (default 1.0)")
     parser.add_argument("--proxy", help="HTTP proxy, e.g. http://127.0.0.1:7897")

@@ -39,7 +39,17 @@ def main() -> int:
     parser.add_argument("--mode", default="403", choices=["ok", "403", "429", "blockpage"])
     parser.add_argument("--port", type=int, default=8101)
     parser.add_argument("--keep", action="store_true", help="keep the temp root for inspection")
+    parser.add_argument(
+        "--expect",
+        choices=["stop", "ok"],
+        default=None,
+        help="assert the outcome and exit 0/1 accordingly (used by CI)",
+    )
     args = parser.parse_args()
+
+    from skcollect import console
+
+    console.setup()  # alert lines contain non-ASCII; cp1252 terminals must not crash
 
     # A private root: the demo must not pollute var/ or the real DB.
     root = Path(__file__).resolve().parent.parent / ".work" / f"risk-demo-{uuid.uuid4().hex[:6]}"
@@ -97,9 +107,15 @@ def main() -> int:
         rows = [json.loads(x) for x in net.read_text(encoding="utf-8").splitlines() if x.strip()]
         print(f"capture: {len(rows)} call(s), statuses={[r['status'] for r in rows]}")
 
-    print(f"\nexit code = {code}  (0 = ok, 2 = stopped/alarm, 1 = unexpected error)")
+    print(f"\nexit code = {code}  (0 = ok, 2 = stopped/alarm, 3 = unexpected error)")
     if not args.keep:
         shutil.rmtree(root, ignore_errors=True)
+
+    if args.expect:
+        want = 0 if args.expect == "ok" else 2
+        passed = code == want
+        print(f"expect {args.expect} -> exit {want}: {'PASS' if passed else 'FAIL'} (got {code})")
+        return 0 if passed else 1
     return code
 
 

@@ -1,8 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "skcollect"
 version = "0.1.0"
-description = "Incremental 3D-model metadata collector for Sketchfab's public API (WAF-aware, resumable, idempotent)"
+description = "Resumable, idempotent, self-stopping collector for Sketchfab's public 3D-model API"
+readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 dependencies = ["httpx>=0.27", "playwright>=1.40"]
 
 [project.optional-dependencies]
@@ -10,6 +16,9 @@ dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]
 skcollect = "skcollect.cli:main"
+
+[tool.setuptools]
+packages = ["skcollect"]
 
 [tool.ruff]
 line-length = 100

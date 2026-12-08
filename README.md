@@ -1,8 +1,25 @@
 # skcollect
 
+[![tests](https://github.com/lijiachao339-design/sketchfab-collector/actions/workflows/tests.yml/badge.svg)](https://github.com/lijiachao339-design/sketchfab-collector/actions/workflows/tests.yml)
+![python](https://img.shields.io/badge/python-3.10%20%7C%203.12-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+
 一个**可中断、可续跑、幂等、会自己停**的 3D 模型元数据采集器。数据源是 Sketchfab 的
 公开搜索接口，采集目标是模型元数据（名称、面数、许可证、作者、发布时间、缩略图地址），
 落库到 SQLite。
+
+> **30 秒看它能干什么**（不需要网络、不需要 API key、不碰真实站点）：
+>
+> ```bash
+> git clone https://github.com/lijiachao339-design/sketchfab-collector.git
+> cd sketchfab-collector && python -m venv .venv
+> .venv/Scripts/python -m pip install -r requirements.txt pytest   # macOS/Linux: .venv/bin/python
+> .venv/Scripts/python tools/risk_demo.py --mode 403 --expect stop
+> ```
+>
+> 输出会告诉你：对面返回 403 → 采集器**只发了 1 次请求就停**、写了两条告警、
+> 摘要里 `stop_reason=risk_control:HTTP_403`、退出码 2。
+> 换成 `--mode ok` 则是正常跑完、退出码 0。
 
 写它是因为采集真正的难点不在"把请求发出去"，而在这五件事：
 
@@ -93,10 +110,28 @@ python -m pytest
 python -m skcollect --proxy http://127.0.0.1:7897 collect --queries "chair" --max-pages 5
 ```
 
+## 自动化验证（CI）
+
+每次 push，GitHub Actions 都会在 **3 个系统 × 2 个 Python 版本**上跑同一套流程：
+
+| 项 | 内容 |
+| --- | --- |
+| 矩阵 | `ubuntu-latest` / `macos-latest` / `windows-latest` × Python `3.10` / `3.12` |
+| 安装 | 只装 `requirements.txt`，**不构建安装包**（模拟陌生人） |
+| 单测 | 59 个用例 |
+| 空库 | `python -m skcollect report` 必须不报错 |
+| 风控 | `risk_demo.py --mode 403 --expect stop` 必须退出码 2 |
+| 对照 | `risk_demo.py --mode ok --expect ok` 必须退出码 0 |
+| 静态检查 | `ruff check` + `ruff format --check` |
+
+顶部的绿色徽章就是这个结果。**它证明的是"别人 clone 下来能跑"，而不是"只在我机器上能跑"**——
+这也是我把它放进 CI 的唯一理由。
+
 ## 别人拿到这个仓库后要注意什么
 
 已经实测过：从一个空目录 `git clone` → 建新 venv → 装依赖 → 59 个测试全绿 →
 真实采集 24 条 → 风控自证 `exit 2`。**不依赖我本机的任何东西。**
+CI 还会在 Ubuntu / macOS / Windows 三个系统上各跑一遍（见上一节）。
 
 拿到手时**不存在**的东西（都正确地在 `.gitignore` 里）：
 
