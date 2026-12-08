@@ -29,6 +29,36 @@
 4. **该停不停** —— 对面已经 403 了，脚本还在换 UA 重试，把封禁做实。
 5. **事后说不清** —— 一晚上跑了什么、为什么少了 300 条，没有任何记录可查。
 
+<details>
+<summary><b>English summary</b> (click)</summary>
+
+A resumable, idempotent, **self-stopping** metadata collector for Sketchfab's public
+3D-model API — 480 calls in one real run, 13,176 unique models, 401 duplicates
+caught by the upsert, 0 errors, p50 749 ms.
+
+The interesting parts are the failure modes, not the happy path:
+
+- **2xx is not success.** AWS WAF answered `202` with an empty body;
+  `raise_for_status()` was happy and the pipeline reported "0 rows, all good".
+  Now a non-JSON 2xx or an empty result set is a failure, and "empty because the
+  query matched nothing" is distinguished from "empty because the API lied".
+- **A kill costs one page, not the run.** The cursor is written only after the
+  page's rows are committed; `resume` continues from there. Verified by killing
+  a real run at page 4 and resuming at page 5 with no re-fetch.
+- **It stops when told to.** 403 stops immediately (one request, zero retries),
+  429 honours `Retry-After` and only escalates if it persists, and a `200` whose
+  body says "Access Denied" also stops. No captcha solving, no fingerprint
+  spoofing — the run halts, writes an alert, records `stop_reason`, exits 2.
+- **Auditable.** Per-request capture (status, TTFB, bytes, redirects — never
+  headers, so cookies cannot leak), a per-run summary JSON that diffs cleanly,
+  and a local alert file.
+
+`python tools/risk_demo.py --mode 403 --expect stop` demonstrates the whole stop
+path offline, against a local stub, in one command. 59 tests; CI runs them on
+Ubuntu, macOS and Windows against Python 3.10 and 3.12.
+
+</details>
+
 每一条在这个项目里都有对应的机制、对应的测试，以及在真实运行里的验证。
 **其中第 4 条是设计出来的立场，不是兜底逻辑**：识别到风控信号就停止并告警，
 不破解验证码、不伪造指纹、不用账号池对抗。
@@ -251,6 +281,9 @@ CI 还会在 Ubuntu / macOS / Windows 三个系统上各跑一遍（见上一节
 
 ## 实测结果
 
+完整原始记录（报告、摘要 JSON、抓包节选、风控停机输出、测试输出）见
+[docs/sample-run.md](docs/sample-run.md)，全部是从 `var/` 里直接取的文件内容。
+
 一次真实运行（2026-12-08，单机，`--rate 2`，24 个查询词）：
 
 | 指标 | 数值 |
@@ -318,3 +351,6 @@ TROUBLESHOOTING.md  11 个真实踩坑，按发生的顺序
 - **挑战的根因未完全隔离**：cookie 还是 IP 放行，见 TROUBLESHOOTING #1。
 - **`--api-base` 只影响首次请求**：已保存的 cursor 是绝对 URL，指向原接口。
   这是有意的（断点不该因为换配置而失效），但演示时要换新查询词。
+- **CI 不覆盖 `bootstrap`**：那条路要真浏览器 + 真的 WAF 挑战，放进 CI 只会
+  让徽章因为网络抖动变红，所以它只在我本机验证过。CI 覆盖的是**不需要浏览器**的
+  全部逻辑（采集、断点、风控、脱敏、摘要、59 个单测）。

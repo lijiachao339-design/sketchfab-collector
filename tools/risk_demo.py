@@ -56,9 +56,18 @@ def main() -> int:
     os.makedirs(root, exist_ok=True)
     os.environ["SKCOLLECT_ROOT"] = str(root)
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.mode))
+    # Bind, but never trust a fixed port: something else on the machine may own
+    # it. Falling back to an OS-assigned port keeps the one-command demo working
+    # on a stranger's laptop.
+    handler = make_handler(args.mode)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    except OSError as exc:
+        print(f"[demo] port {args.port} unavailable ({exc}); letting the OS pick one")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_port
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{args.port}/v3"
+    base = f"http://127.0.0.1:{port}/v3"
     print(f"[demo] stub mode={args.mode} at {base}\n[demo] root={root}\n")
 
     from skcollect.cli import main as cli_main
