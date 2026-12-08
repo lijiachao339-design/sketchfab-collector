@@ -365,12 +365,14 @@ skcollect/
   pipeline.py    cursor 分页、进度落库、缩略图
   report.py      对账报告 + 最近一次运行摘要
   export.py      CSV/JSONL 导出 + 数据质检（覆盖率、许可证、面数）
+  console.py     非 UTF-8 控制台保护（cp936 / cp1252 下不崩）
   cli.py         bootstrap / collect / resume / report / status / export / check
-tests/           65 个用例：幂等、断点、退避、假成功、风控、脱敏、摘要
+tests/           65 个用例：幂等、断点、退避、假成功、风控、脱敏、摘要、导出
 tools/
   stub_server.py 本地桩（ok / 403 / 429 / 封禁页），离线演示用
   risk_demo.py   一条命令跑通"该停会停"，自带对照组
-TROUBLESHOOTING.md  11 个真实踩坑，按发生的顺序
+docs/sample-run.md 真实运行记录（报告、摘要、抓包节选）
+TROUBLESHOOTING.md 11 个真实踩坑，按发生的顺序
 ```
 
 ## 已知限制
