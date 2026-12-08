@@ -1,0 +1,14 @@
+.venv/
+.pylibs/
+__pycache__/
+*.pyc
+var/
+.work/
+.pytmp*/
+.diag/
+pytest-cache-files-*/
+.ruff_cache/
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
