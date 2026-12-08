@@ -32,7 +32,7 @@ jobs:
       - name: Unit tests
         run: python -m pytest -q
 
-      - name: Smoke: an empty database still reports cleanly
+      - name: "Smoke - an empty database still reports cleanly"
         run: python -m skcollect report
 
       - name: Risk-stop demo must stop and exit 2
