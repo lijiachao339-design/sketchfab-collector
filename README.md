@@ -1,4 +1,4 @@
-# skcollect
+﻿# skcollect
 
 [![tests](https://github.com/lijiachao339-design/sketchfab-collector/actions/workflows/tests.yml/badge.svg)](https://github.com/lijiachao339-design/sketchfab-collector/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.10%20%7C%203.12-blue)
@@ -34,8 +34,7 @@
 
 A resumable, idempotent, **self-stopping** metadata collector for Sketchfab's public
 3D-model API. One batch run: 480 calls, 11,119 new rows, 401 duplicates caught by
-the upsert, 0 errors, p50 749 ms. After a few more runs the database held 13,176
-unique models.
+the upsert, 0 errors, p50 749 ms. Later runs brought the database to 17,267 unique models (10,069 authors).
 
 The interesting parts are the failure modes, not the happy path:
 
@@ -197,7 +196,7 @@ CI 还会在 Ubuntu / macOS / Windows 三个系统上各跑一遍（见上一节
 
 | 不随仓库走 | 为什么 | 影响 |
 | --- | --- | --- |
-| `var/collector.db` | 是运行产物 | 从头采即可；不带着我的 13,176 条数据 |
+| `var/collector.db` | 是运行产物 | 从头采即可；不带着我的 17,267 条数据 |
 | `var/thumbs/`、`var/net/`、`var/runs/` | 产物 | 同上，重新生成 |
 | `var/storage_state.json` | 登录态 cookie，属于凭据 | 需要时跑一次 `bootstrap` 自己生成 |
 | `.venv/` | 平台相关，Windows 的 venv 在 macOS 上不能用 | 各自建自己的 |
@@ -324,7 +323,7 @@ CI 还会在 Ubuntu / macOS / Windows 三个系统上各跑一遍（见上一节
 | 错误事件 | **0** |
 | 单请求延迟 | p50 **749 ms** / p95 **1,329 ms** |
 | 缩略图 | **150 张 / 31.6 MB**，失败 0 |
-| 累计库内 | **13,176 条**唯一模型 |
+| 累计库内 | **17,267 条**唯一模型（10,069 位作者，2012–2026） |
 
 中断验证（不是模拟，是真 kill）：
 
